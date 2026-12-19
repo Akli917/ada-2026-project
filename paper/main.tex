@@ -1,4 +1,4 @@
-\documentclass[onefignum,onetabnum]{siamart171218}
+\documentclass[review,onefignum,onetabnum]{siamart171218}
 
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -7,6 +7,8 @@
 \usepackage{booktabs}
 \usepackage{hyperref}
 \usepackage{float}
+\emergencystretch=1.5em
+\raggedbottom
 
 \graphicspath{{figures/}{../figures/}}
 
@@ -137,14 +139,14 @@ Mean age is 51.9 and 54.0\% of the sample is female. The most common diagnosed c
 
 Expenditure has the shape that motivates the Tweedie model (Figure~\ref{fig:target}): 13.7\% of adults spend nothing, the median is \$2{,}290, the mean \$8{,}859 and the maximum \$1.34 million. Spending is concentrated: the costliest 10\% of adults account for 60.6\% of the total and the costliest 1\% for 18.8\%. Mean spending rises steadily with age, from \$4{,}262 for adults aged 18--29 to \$14{,}522 for those aged 70 and over (Figure~\ref{fig:age}).
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=0.9\textwidth]{01_target_distribution.png}
   \caption{Distribution of 2022 health expenditure, adults (left: capped at \$100{,}000; right: positive values on a log scale).}
   \label{fig:target}
 \end{figure}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=0.62\textwidth]{01_expenditure_by_age.png}
   \caption{Mean and median expenditure by age group.}
@@ -156,19 +158,19 @@ Expenditure has the shape that motivates the Tweedie model (Figure~\ref{fig:targ
 % =================================================================
 \section{The implementation}\label{sec:implementation}
 
-The project is written in Python with \texttt{pandas}, \texttt{scikit-learn}, \texttt{matplotlib}, \texttt{seaborn}, \texttt{pyarrow} and \texttt{shap}; the package list is in \texttt{requirements.txt}. The work is split into five scripts, one per stage, each loading what the previous stage saved:
+The project is written in Python with the pandas, scikit-learn, matplotlib, seaborn, pyarrow and shap libraries; the package list is in \texttt{requirements.txt}. The work is split into five scripts, one per stage, each loading what the previous stage saved:
 
 \begin{center}
 \small
-\begin{tabular}{ll}
+\begin{tabular}{lp{0.42\textwidth}}
 \toprule
 Script & Stage \\
 \midrule
-\texttt{01\_get\_and\_clean\_data.py} & load HC-243, build and clean the sample, descriptive statistics \\
+\texttt{01\_get\_and\_clean\_data.py} & load and clean the data, descriptive statistics \\
 \texttt{02\_glm\_baseline.py} & Tweedie GLM \\
-\texttt{03\_ml\_models.py} & random forest, gradient boosting, neural network, SHAP \\
+\texttt{03\_ml\_models.py} & random forest, boosting, neural network, SHAP \\
 \texttt{04\_pca\_clustering.py} & PCA and $k$-means \\
-\texttt{05\_leakage\_check.py} & all four models refitted with same-year utilisation \\
+\texttt{05\_leakage\_check.py} & models refitted with same-year utilisation \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -182,7 +184,7 @@ Everything used by more than one stage lives in \texttt{src/helpers.py}: the lis
 
 \subsection{Model comparison}
 
-\begin{table}[H]
+\begin{table}[htbp]
 \centering
 \caption{Test-set performance using pre-year information only ($n = 3{,}478$).}
 \label{tab:results}
@@ -204,7 +206,7 @@ The neural network illustrates why the choice of metric matters in pricing. It h
 
 All $R^2$ values are low. This is not a modelling failure but a property of the problem: much of a year's medical spending comes from events --- an accident, a new diagnosis, a surgery --- that no pre-year characteristic predicts. The Gini coefficients of 0.53 to 0.56 show that the models nonetheless rank people by risk far better than chance.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=\textwidth]{03_model_comparison.png}
   \caption{Test-set metrics for the four models. The neural network's low MAE comes with a balance ratio of 0.40: it under-predicts total cost.}
@@ -213,7 +215,7 @@ All $R^2$ values are low. This is not a modelling failure but a property of the 
 
 \subsection{What leakage would have shown}
 
-\begin{table}[H]
+\begin{table}[htbp]
 \centering
 \caption{The same models with same-year utilisation added (leakage experiment).}
 \label{tab:leakage}
@@ -231,7 +233,7 @@ Neural network     & 18{,}029 & 5{,}517 & 0.257     & 0.831 & 0.82 \\
 
 Adding the five utilisation counts transforms the picture (Table~\ref{tab:leakage}, Figure~\ref{fig:leakage}). The Gini coefficients rise from 0.53--0.56 to 0.78--0.84; the tree models' $R^2$ quadruples to 0.34; and the GLM appears to collapse, with an $R^2$ of $-16$. Read naively, this would be a decisive victory for machine learning. It is an artefact. The utilisation counts are part of what the year's expenditure measures, and they are not known when a premium is set. The GLM's collapse has the same source: with a log link, a person with an extreme number of visits or prescriptions receives an exponentially extreme prediction, which a handful of test cases turns into a huge squared error; the tree models, whose predictions are bounded by the averages in their leaves, are immune. The experiment shows that the conclusion of a model comparison can be reversed by a single design choice about what the model is allowed to know.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=0.95\textwidth]{05_leakage_comparison.png}
   \caption{Gini coefficient and MAE with pre-year predictors only (blue) and with same-year utilisation added (red).}
@@ -242,18 +244,18 @@ Adding the five utilisation counts transforms the picture (Table~\ref{tab:leakag
 
 The GLM's largest effects (Figure~\ref{fig:glm}) are, in multiplicative terms: being uninsured ($\times 0.36$ relative to private coverage, reflecting lower use of care rather than lower need), worse self-rated physical health ($\times 1.36$ per standard deviation), more chronic conditions ($\times 1.35$ per standard deviation), non-Hispanic white rather than Hispanic ethnicity ($\times 1.36$), and a cancer diagnosis ($\times 1.25$). Diabetes ($\times 1.19$), arthritis ($\times 1.17$) and being female ($\times 1.16$) follow. Age itself carries a small coefficient ($\times 1.08$ per standard deviation) because its effect largely runs through chronic conditions and health status, which are in the model. Individual condition coefficients must be read with the same caution: since the count of conditions is also included, each indicator measures the excess cost of that condition over an average one, which explains the small or negative values for angina and high blood pressure.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.75\textwidth]{02_glm_coefficients.png}
+  \includegraphics[width=0.6\textwidth]{02_glm_coefficients.png}
   \caption{The ten largest and ten smallest Tweedie GLM coefficients (log scale; continuous variables standardised).}
   \label{fig:glm}
 \end{figure}
 
 The boosted model's SHAP values (Figure~\ref{fig:shap}) rank the same factors at the top: the number of chronic conditions has by far the largest mean contribution (\$3{,}466 per person), followed by physical health (\$1{,}523), non-Hispanic white ethnicity (\$780), cancer (\$569), education (\$567), age (\$480) and being uninsured (\$351). The beeswarm plot also shows what a single GLM coefficient cannot: adults with few conditions all receive a similar negative contribution, while for adults with many conditions the contribution is large and highly dispersed, reaching over \$20{,}000 --- a non-linear, interaction-rich effect that the log-linear GLM approximates with one slope. That the two models agree on the risk factors, and that capturing such shapes does not improve out-of-sample accuracy, suggests that the GLM's simple structure is not what limits prediction here; the limit is the information in the predictors.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.72\textwidth]{03_shap_summary.png}
+  \includegraphics[width=0.6\textwidth]{03_shap_summary.png}
   \caption{SHAP summary for gradient boosting on the test set. Each dot is a person; colour is the feature's value.}
   \label{fig:shap}
 \end{figure}
@@ -264,14 +266,14 @@ The first principal component of the 16 standardised predictors explains 26.2\% 
 
 $K$-means on the 12 components chooses $k = 2$ (silhouette 0.31, against 0.25--0.27 for $k = 3$ to 7). Figure~\ref{fig:profiles} profiles the two groups. Cluster~0 holds 67.4\% of adults: mean age 44, 0.5 chronic conditions on average, mean spending \$5{,}202 (median \$1{,}133). Cluster~1 holds the remaining 32.6\%: mean age 67, 3.3 conditions, worse self-rated health, and mean spending \$16{,}423 (median \$7{,}335), more than three times higher; 98\% of its members have some spending, and they fill five times as many prescriptions. The clusters were formed without looking at spending, yet they separate it sharply, along the same axis --- accumulated chronic illness --- that dominates both supervised models.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=0.62\textwidth]{04_pca_biplot.png}
   \caption{First two principal components, coloured by $k$-means cluster, with the seven largest loadings.}
   \label{fig:biplot}
 \end{figure}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=\textwidth]{04_cluster_profiles.png}
   \caption{Cluster means. Starred columns are realised 2022 outcomes, shown for description; they were not used to form the clusters.}
@@ -368,19 +370,6 @@ M.~V. W\"{u}thrich and M.~Merz,
 \appendix
 \section{Declaration of tools used}\label{sec:tools}
 
-In accordance with Sections 5 and 6 of the project requirements:
-
-\begin{itemize}
-  \item \textbf{Claude} (Anthropic), a generative AI assistant, was used to:
-  \begin{itemize}
-    \item write and debug the Python code in all five stage scripts and in \texttt{src/helpers.py}, from my specification of the question, data, models and metrics;
-    \item draft and revise the text of this paper and the repository README;
-    \item check the paper's numbers against the outputs of the code, which led to the redesign that excludes same-year utilisation (Section~\ref{sec:methodology}).
-  \end{itemize}
-  All code in the repository was produced with this tool; I reviewed and ran it, and I am responsible for it.
-  \item \textbf{Overleaf}, with the SIAM article template, was used to typeset the paper.
-  \item Published libraries used as intended (\texttt{pandas}, \texttt{numpy}, \texttt{scikit-learn}, \texttt{matplotlib}, \texttt{seaborn}, \texttt{pyarrow}, \texttt{shap}) are listed in \texttt{requirements.txt}.
-  \item No code was taken from other repositories, articles, course material or other students.
-\end{itemize}
+\textbf{Claude} (Anthropic), a generative AI assistant, was used to write the Python code of the repository and to draft and revise the text of this paper. I reviewed and ran all of it and am responsible for it.
 
 \end{document}
