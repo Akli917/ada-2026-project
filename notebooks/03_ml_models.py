@@ -21,62 +21,29 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import train_test_split
 from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 warnings.filterwarnings("ignore", category=FutureWarning)
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from helpers import normalised_gini
+from helpers import regression_metrics, make_train_test, make_preprocessor, pretty_name
 
 df = pd.read_parquet(ROOT / "data" / "meps_clean.parquet")
 
-cont_features = [
-    "age", "educ_years", "n_chronic",
-    "RTHLTH53", "MNHLTH53",
-    "n_office_visits", "n_outpatient", "n_er_visits",
-    "n_inpatient", "n_prescriptions",
-]
-cat_features = ["female", "married", "race", "region", "poverty_cat", "INSCOV22"]
-chronic_cols = [
-    "DIABDX_M18", "HIBPDX", "CHDDX", "ANGIDX", "MIDX",
-    "OHRTDX", "STRKDX", "EMPHDX", "ASTHDX", "CANCERDX", "ARTHDX",
-]
-
-all_features = cont_features + cat_features + chronic_cols
-X = df[all_features].copy()
-y = df["totexp"].values
-for c in cat_features:
-    X[c] = X[c].astype(str)
-
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42,
-    stratify=df["has_expense"].values,
-)
+X_train, X_test, y_train, y_test = make_train_test(df)
 print(f"Train: {len(X_train):,} | Test: {len(X_test):,}")
 
-preprocessor = ColumnTransformer(
-    transformers=[
-        ("num", StandardScaler(), cont_features),
-        ("cat", OneHotEncoder(drop="first", sparse_output=False, handle_unknown="infrequent_if_exist"), cat_features),
-        ("chronic", "passthrough", chronic_cols),
-    ]
-)
+preprocessor = make_preprocessor()
 
 def evaluate(name, y_true, y_pred):
-    rmse = np.sqrt(mean_squared_error(y_true, y_pred))
-    mae = mean_absolute_error(y_true, y_pred)
-    r2 = r2_score(y_true, y_pred)
-    gini = normalised_gini(y_true, y_pred)
+    m = regression_metrics(y_true, y_pred)
     print(f"\n  {name}")
-    print(f"    RMSE={rmse:,.0f}  MAE={mae:,.0f}  R²={r2:.4f}  Gini={gini:.4f}")
-    return {"model": name, "rmse": rmse, "mae": mae, "r2": r2, "gini": gini}
+    print(f"    RMSE={m['rmse']:,.0f}  MAE={m['mae']:,.0f}  R²={m['r2']:.4f}  "
+          f"Gini={m['gini']:.4f}  Balance={m['balance']:.3f}")
+    return {"model": name, **m}
 
 results = []
 
@@ -92,6 +59,8 @@ results.append(evaluate("Random Forest", y_test, y_pred_rf))
 
 feat_names = rf_pipe.named_steps["prep"].get_feature_names_out()
 rf_importances = pd.Series(rf_pipe.named_steps["model"].feature_importances_, index=feat_names).sort_values(ascending=False)
+
+rf_importances.rename("mdi").to_csv(ROOT / "data" / "rf_importance.csv")
 
 # --- Gradient Boosting ---
 print("\n" + "=" * 60 + "\n  GRADIENT BOOSTING\n" + "=" * 60)
@@ -129,24 +98,30 @@ print(all_results.to_string(index=False))
 FIG = ROOT / "figures"
 sns.set_style("whitegrid")
 
-fig, axes = plt.subplots(1, 3, figsize=(16, 5))
+fig, axes = plt.subplots(1, 4, figsize=(20, 5))
 models = all_results["model"].values
 colors = ["#9E9E9E", "#2196F3", "#4CAF50", "#FF9800"]
-
-for ax, metric, title in zip(axes, ["mae", "gini", "rmse"],
-    ["Mean Absolute Error\n(lower is better)", "Gini Coefficient\n(higher is better)", "RMSE\n(lower is better)"]):
+panels = [("mae", "Mean absolute error ($)\n(lower is better)"),
+          ("rmse", "RMSE ($)\n(lower is better)"),
+          ("gini", "Normalised Gini\n(higher is better)"),
+          ("balance", "Balance: mean prediction / mean cost\n(1 = unbiased)")]
+for ax, (metric, title) in zip(axes, panels):
     ax.bar(range(len(models)), all_results[metric], color=colors)
     ax.set_xticks(range(len(models)))
     ax.set_xticklabels(models, rotation=25, ha="right", fontsize=9)
     ax.set_title(title)
     if metric == "gini":
-        ax.set_ylim(0.5, 1.0)
+        ax.set_ylim(0, 1)
+    if metric == "balance":
+        ax.axhline(1, color="black", ls="--", lw=1)
 plt.tight_layout()
 plt.savefig(FIG / "03_model_comparison.png", dpi=150, bbox_inches="tight")
 plt.close()
 
 fig, ax = plt.subplots(figsize=(10, 8))
-rf_importances.head(20).sort_values().plot.barh(ax=ax, color="#2196F3")
+rf_top = rf_importances.head(20).sort_values()
+rf_top.index = [pretty_name(n) for n in rf_top.index]
+rf_top.plot.barh(ax=ax, color="#2196F3")
 ax.set_xlabel("Feature Importance (MDI)")
 ax.set_title("Random Forest — Top 20 Feature Importances")
 plt.tight_layout()
@@ -177,11 +152,15 @@ try:
     explainer = shap.TreeExplainer(gb_model)
     shap_values = explainer.shap_values(X_test_prep)
     fig, ax = plt.subplots(figsize=(10, 8))
-    shap.summary_plot(shap_values, X_test_prep, feature_names=feat_names, show=False, max_display=20)
+    shap.summary_plot(shap_values, X_test_prep, feature_names=[pretty_name(n) for n in feat_names], show=False, max_display=20)
     plt.tight_layout()
     plt.savefig(FIG / "03_shap_summary.png", dpi=150, bbox_inches="tight")
     plt.close()
     print("Saved 03_shap_summary.png")
+    shap_imp = pd.Series(np.abs(shap_values).mean(axis=0), index=feat_names, name="mean_abs_shap")
+    shap_imp.sort_values(ascending=False).to_csv(ROOT / "data" / "shap_importance.csv")
+    print("\nTop 10 features by mean |SHAP|:")
+    print(shap_imp.sort_values(ascending=False).head(10).to_string())
 except ImportError:
     print("\nshap not installed — skipping SHAP analysis.")
 

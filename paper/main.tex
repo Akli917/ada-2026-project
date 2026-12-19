@@ -1,4 +1,4 @@
-\documentclass[review,onefignum,onetabnum]{siamart171218}
+\documentclass[onefignum,onetabnum]{siamart171218}
 
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -8,14 +8,14 @@
 \usepackage{hyperref}
 \usepackage{float}
 
-\graphicspath{{figures/}}
+\graphicspath{{figures/}{../figures/}}
 
 % ----------------------------------------------------------------
 \title{Machine Learning versus Actuarial Models for Health Insurance Cost Prediction: Evidence from the Medical Expenditure Panel Survey}
 
-\author{Akli\thanks{Master in Finance, HEC Lausanne (UNIL); M2 ISIFAR Applied Mathematics, Universit\'{e} Paris Cit\'{e}. (\email{akli@unil.ch}).}}
+\author{Mohand-Akli Chaouch\thanks{HEC Lausanne, University of Lausanne (\email{mohand-akli.chaouch@unil.ch}).}}
 
-\headers{ML vs.\ Actuarial Models for Health Costs}{Akli}
+\headers{ML vs.\ Actuarial Models for Health Costs}{M.-A. Chaouch}
 
 \begin{document}
 \maketitle
@@ -24,11 +24,11 @@
 % 1. ABSTRACT
 % =================================================================
 \begin{abstract}
-Health insurers price individual policies using generalized linear models (GLMs), particularly the Tweedie family, which handles the mixture of zero and positive expenditures common in medical claims data. This project asks whether machine learning methods --- Random Forest, Gradient Boosting, and a feedforward neural network --- predict individual health expenditures more accurately than the traditional Tweedie GLM, and whether that gain comes at an acceptable cost in interpretability. Using the 2022 Medical Expenditure Panel Survey (MEPS, $n = 17{,}387$ adults), I find that all three ML models substantially outperform the GLM on out-of-sample mean absolute error (MAE \$5,500--\$6,100 vs.\ \$9,262) and coefficient of determination ($R^2 \approx 0.26$--$0.34$ vs.\ $-16.2$), while the GLM retains a competitive normalised Gini coefficient (0.78 vs.\ 0.83--0.84). SHAP values applied to the Gradient Boosting model recover the same dominant risk factors (age, chronic conditions, self-reported health) that the GLM identifies through its coefficients, suggesting that interpretability need not be sacrificed. Principal component analysis and $k$-means clustering further reveal two distinct expenditure profiles --- a large, young, healthy group and a smaller, elderly, multi-morbid group --- that align with the structure insurers already use in pricing. The results support a hybrid approach: actuarial GLMs for regulatory transparency, complemented by ML models for internal risk segmentation.
+Health insurers price individual risks with generalized linear models (GLMs), and the Tweedie family is the standard choice for costs that are often zero and otherwise heavily right-skewed. This project asks whether three machine learning methods --- a random forest, gradient boosting and a feedforward neural network --- predict an adult's annual health expenditure better than a Tweedie GLM, when every model is restricted to information an insurer would hold before the year begins. On the 2022 Medical Expenditure Panel Survey ($n = 17{,}387$ adults), the answer is no. On a held-out test set the GLM is at least as good as every alternative on root mean squared error (\$19{,}986), explained variance ($R^2 = 0.087$) and the normalised Gini coefficient (0.560 against 0.527--0.543). The neural network has the lowest mean absolute error, but only because it predicts 40\% of actual total cost; priced on it, a portfolio would be badly under-reserved. A second experiment shows why the comparison must be made this way: once same-year utilisation (visits, stays, prescriptions) is added as a predictor, the tree models appear to beat the GLM decisively ($R^2$ of 0.34 against $-16.2$), but that information does not exist when a premium is set. SHAP values for the boosted model and the GLM coefficients rank the same risk factors first: the number of chronic conditions, self-rated physical health, cancer, and the absence of insurance. Principal component analysis and $k$-means clustering separate a younger, mostly healthy two-thirds of the sample from an older, multi-morbid third whose mean cost is three times higher.
 \end{abstract}
 
 \begin{keywords}
-health insurance, machine learning, generalized linear models, Tweedie regression, MEPS, SHAP, pricing
+health insurance pricing, Tweedie GLM, gradient boosting, neural networks, target leakage, SHAP, MEPS
 \end{keywords}
 
 % =================================================================
@@ -36,167 +36,144 @@ health insurance, machine learning, generalized linear models, Tweedie regressio
 % =================================================================
 \section{Introduction}\label{sec:intro}
 
-Pricing health insurance policies accurately is both an economic and a social imperative. Premiums that are too high exclude healthy individuals from the risk pool; premiums that are too low threaten the solvency of the insurer. The workhorse of actuarial pricing has long been the generalized linear model (GLM), and in particular the Tweedie compound Poisson--gamma distribution, which naturally accommodates the mixture of zeros (individuals with no claims) and right-skewed positive amounts that characterizes medical expenditure data \cite{jorgensen1997,wuthrich2023}.
+A health insurance premium is a forecast. Before the year starts, the insurer must estimate what each policyholder will cost, using only what it knows about that person at that moment. If the forecast is too high the insured pays for others' risk; if it is too low the insurer loses money. The standard tool for this forecast is the generalized linear model, and for medical costs, which are zero for part of the population and extremely skewed for the rest, the Tweedie compound Poisson--gamma GLM with a log link \cite{jorgensen1997,wuthrich2023}.
 
-The past decade has seen a growing literature exploring whether machine learning (ML) methods can improve on GLM predictions in insurance contexts \cite{wuthrich2023,noll2020}. Tree-based ensembles and neural networks can capture non-linear interactions that a log-link GLM misses, but they raise concerns about interpretability --- a non-negotiable requirement in regulated insurance markets \cite{european2021}.
+Machine learning methods are increasingly proposed as replacements. Tree ensembles and neural networks can represent non-linear effects and interactions that a GLM captures only if the actuary specifies them by hand \cite{wuthrich2023}. Their drawback in a regulated market is that they are harder to explain to supervisors and to policyholders \cite{eiopa2021}.
 
-This project contributes to that debate by comparing a Tweedie GLM against three ML models --- Random Forest, Histogram-based Gradient Boosting, and a multilayer perceptron (MLP) --- on a large, nationally representative dataset of individual health expenditures. The comparison is carried out on a common set of demographic, health, and utilization features derived from the 2022 Medical Expenditure Panel Survey (MEPS). Beyond point-prediction accuracy, I evaluate the models on the normalised Gini coefficient, an industry-standard measure of a tariff's ability to discriminate between low-risk and high-risk individuals. I then apply SHAP (SHapley Additive exPlanations) values to the best-performing tree model to assess whether the black-box ranking of risk factors agrees with the GLM's transparent coefficient structure. Finally, I use principal component analysis (PCA) and $k$-means clustering to uncover latent risk profiles in the feature space.
+This project compares the two on a large, public, nationally representative data set: the 2022 Medical Expenditure Panel Survey (MEPS). Four models --- a Tweedie GLM, a random forest, histogram-based gradient boosting and a multilayer perceptron --- are fitted to the same 22 predictors and evaluated on the same held-out adults. Beyond the usual error measures, they are compared on two criteria that matter in pricing: the normalised Gini coefficient, which measures how well a model ranks people by risk, and the balance ratio, which checks whether a model's predictions add up to the costs actually incurred.
 
-The paper is structured as follows. Section~\ref{sec:question} states the research question and reviews the relevant literature. Section~\ref{sec:methodology} describes the four models and the evaluation metrics. Section~\ref{sec:data} presents the MEPS dataset and the cleaning pipeline. Section~\ref{sec:implementation} details the computational setup. Section~\ref{sec:results} reports the results. Section~\ref{sec:conclusion} concludes.
+The design rests on one decision that turned out to be central. MEPS records, for the same year as the expenditure, how many doctor visits, hospital stays and prescriptions each person had. These variables predict spending almost mechanically, but an insurer cannot observe them when it sets a premium. The main analysis therefore excludes them; a separate experiment adds them back to measure how much they would have flattered the results.
+
+Section~\ref{sec:question} states the question and reviews the literature. Section~\ref{sec:methodology} describes the models and metrics, Section~\ref{sec:data} the data and its cleaning, and Section~\ref{sec:implementation} the code. Section~\ref{sec:results} reports the results and Section~\ref{sec:conclusion} concludes.
 
 % =================================================================
 % 3. RESEARCH QUESTION AND RELEVANT LITERATURE
 % =================================================================
-\section{Research question and relevant literature}\label{sec:question}
+\section{The research question and the relevant literature}\label{sec:question}
 
 \subsection{Research question}
 
-The central question is:
-
 \begin{quote}
-\emph{Do machine learning models predict individual health expenditures more accurately than the Tweedie GLM used in actuarial practice, and can their predictions be made interpretable enough for regulatory and business use?}
+\emph{Using only information available before the coverage year, do random forests, gradient boosting or a neural network predict an adult's annual health expenditure more accurately than the Tweedie GLM used in actuarial practice, and do they identify the same risk factors?}
 \end{quote}
 
-A secondary question asks whether unsupervised methods (PCA and clustering) reveal risk profiles that are consistent with the supervised models' feature importance rankings.
+The hypothesis under test is that the flexible models improve prediction. Two secondary questions follow: how large the apparent gain becomes if same-year utilisation is wrongly included, and whether unsupervised methods recover the risk groups that the supervised models point to.
 
 \subsection{Literature}
 
 \paragraph{GLMs in insurance pricing.}
-The Tweedie family of distributions, introduced by \cite{jorgensen1997} and popularized in actuarial science by \cite{wuthrich2023}, nests the Poisson, gamma, and inverse Gaussian as special cases. With a power parameter $p \in (1,2)$, it models a compound Poisson--gamma process: the number of claims is Poisson, and each claim amount is gamma-distributed. This makes it a natural choice for insurance data where a fraction of policyholders file no claim at all. The log link ensures non-negative predictions and gives coefficients an interpretable multiplicative structure: $\exp(\beta_j)$ is the factor by which the expected cost changes for a unit increase in covariate $j$, all else equal.
+The Tweedie distributions \cite{jorgensen1997} are exponential dispersion models with variance proportional to $\mu^p$. For $1 < p < 2$ they describe a compound Poisson sum of gamma-distributed amounts, which places a point mass at zero and a continuous right-skewed density on positive values --- the shape of individual medical costs. With a log link, $\exp(\beta_j)$ is the multiplicative change in expected cost for a one-unit change in covariate $j$, which is why the coefficients of a pricing GLM can be read directly as tariff relativities \cite{wuthrich2023}.
 
-\paragraph{Machine learning in insurance.}
-\cite{noll2020} compare GLMs, boosted trees, and neural networks on French motor insurance data and find that boosted trees reduce out-of-sample deviance by 5--10\% relative to the GLM. \cite{wuthrich2023} provides a comprehensive treatment of ML methods in actuarial pricing, noting that tree ensembles excel at capturing interaction effects that GLMs require the actuary to specify manually. In health insurance specifically, \cite{bertsimas2008} use classification and regression trees to predict medical costs, and \cite{duncan2016} apply gradient boosting to Medicare claims. The common finding is that ML improves prediction, but the magnitude of the improvement varies with the data and the target.
+\paragraph{Machine learning for insurance and health costs.}
+\cite{noll2020} compare a GLM, regression trees, boosting and neural networks on French motor liability claims and find that the machine learning models improve out-of-sample fit mainly by capturing interactions the GLM omits. \cite{wuthrich2023} give a systematic treatment of these methods for actuarial work. For medical costs specifically, \cite{bertsimas2008} use classification trees and clustering on claims data, and \cite{duncan2016} compare penalised regressions, trees and boosting for predicting health-care costs, finding that the ranking of methods depends heavily on the predictors available. A recurring observation in that literature is that prior-period costs and utilisation dominate any prediction; this project deliberately works without them, as an insurer pricing a new applicant must.
+
+\paragraph{Leakage.}
+A model leaks when it is trained on information that would not be available at the moment the prediction is used \cite{kaufman2012}. Leakage produces excellent test-set scores and useless models, because the test set contains the same leaked information. Same-year utilisation is a textbook case for health costs: a hospital stay is part of what the year's expenditure measures.
 
 \paragraph{Interpretability.}
-\cite{lundberg2017} introduce SHAP values, which assign each feature an additive contribution to the prediction for a given observation. Because SHAP values satisfy the efficiency, symmetry, and null-player axioms of cooperative game theory, they offer a principled decomposition of any black-box model. Applied to tree ensembles via TreeSHAP \cite{lundberg2020}, they run in polynomial time and produce both local (per-observation) and global (average absolute contribution) explanations. This bridge between predictive power and interpretability is central to the case for ML in regulated industries.
+SHAP values \cite{lundberg2017} decompose a prediction into additive contributions of each feature, with the properties of the Shapley value from cooperative game theory. For tree ensembles they can be computed exactly and quickly \cite{lundberg2020}. Comparing mean absolute SHAP values with GLM coefficients is a direct way to ask whether a flexible model relies on the same risk factors as the tariff.
 
-\paragraph{Unsupervised methods for risk segmentation.}
-PCA is standard for reducing the dimensionality of insurance feature sets before clustering \cite{deisenroth2020}. $K$-means clustering, despite its simplicity, is widely used to identify risk groups in health data \cite{james2023}. The silhouette score \cite{rousseeuw1987} provides a data-driven choice of $k$.
+\paragraph{Unsupervised segmentation.}
+Principal component analysis and $k$-means clustering are standard tools for exploring risk structure \cite{james2023,deisenroth2020}; the silhouette coefficient \cite{rousseeuw1987} gives a data-driven choice of the number of clusters.
 
 % =================================================================
 % 4. METHODOLOGY
 % =================================================================
-\section{Methodology}\label{sec:methodology}
+\section{The methodology applied}\label{sec:methodology}
 
-\subsection{Supervised models}
+\subsection{Prediction set-up}
+The target $Y$ is an adult's total health-care expenditure in 2022, from all payers. The predictors are restricted to what an insurer could know at the start of the year: age, sex, marital status, race and ethnicity, years of education, census region, family income category, insurance coverage type, self-rated physical and mental health, eleven diagnosed chronic conditions and their count. The 80/20 split into training and test sets is stratified on whether $Y > 0$, so both sets have the same share of zero-cost adults. All models use the same split and the same preprocessing: continuous variables are standardised and categorical variables are one-hot encoded with a reference category.
+
+\subsection{Models}
 
 \paragraph{Tweedie GLM (baseline).}
-The target $Y$ is total health expenditure. I fit a Tweedie GLM with power parameter $p = 1.5$, log link, and $L_2$ regularisation ($\alpha = 1.0$):
-\[
-\mathbb{E}[Y \mid \mathbf{x}] = \exp(\mathbf{x}^\top \boldsymbol{\beta}).
-\]
-Continuous features are standardised; categorical features are one-hot encoded. The power parameter $p = 1.5$ is at the midpoint of the compound Poisson--gamma range $(1,2)$ and is a standard default in non-life pricing \cite{wuthrich2023}.
+$\mathbb{E}[Y \mid \mathbf{x}] = \exp(\beta_0 + \mathbf{x}^\top \boldsymbol{\beta})$, fitted by penalised maximum likelihood with power $p = 1.5$, the midpoint of the compound Poisson--gamma range, and an $L_2$ penalty of strength $\alpha = 1$.
 
-\paragraph{Random Forest.}
-An ensemble of 300 regression trees, each fitted on a bootstrap sample, with $\max\_depth = 15$ and $\min\_samples\_leaf = 10$ to control overfitting. The prediction is the average of the individual trees' predictions.
+\paragraph{Random forest.}
+300 regression trees grown on bootstrap samples, with maximum depth 15 and at least 10 observations per leaf; the prediction is the average over trees.
 
-\paragraph{Histogram-based Gradient Boosting.}
-A gradient boosting machine using histogram-based splits (scikit-learn's \texttt{HistGradientBoostingRegressor}), with 500 iterations, a learning rate of 0.05, maximum depth of 8, and $\min\_samples\_leaf = 20$. The squared-error loss is minimised sequentially, and the binning of continuous features makes it efficient on large datasets.
+\paragraph{Gradient boosting.}
+Histogram-based gradient boosting with squared-error loss: 500 trees of maximum depth 8, learning rate 0.05, at least 20 observations per leaf and an $L_2$ penalty of 1.
 
-\paragraph{Neural network (MLP).}
-A feedforward network with three hidden layers (128, 64, 32 neurons) and ReLU activations, trained with the Adam optimiser on the $\log(1+Y)$-transformed target. Predictions are back-transformed via $\exp(\hat{y}) - 1$. The log transformation stabilises the variance and prevents the network from being dominated by the right tail.
+\paragraph{Neural network.}
+A multilayer perceptron with three hidden layers of 128, 64 and 32 ReLU units, trained with Adam and early stopping on $\log(1+Y)$, a common way to tame the right tail. Predictions are transformed back with $\exp(\hat z) - 1$.
 
-\subsection{Evaluation metrics}
+Hyperparameters were set once, by hand, to conventional values; none was tuned on the test set.
 
-All metrics are computed on a held-out test set (20\% of the sample, stratified on the binary indicator of positive expenditure).
-
+\subsection{Evaluation}
+All metrics are computed on the 3{,}478 test adults.
 \begin{itemize}
-  \item \textbf{Root mean squared error (RMSE)}: penalises large errors more heavily; relevant when tail accuracy matters.
-  \item \textbf{Mean absolute error (MAE)}: gives a dollar-denominated, robust measure of typical prediction error.
-  \item \textbf{Coefficient of determination ($R^2$)}: measures explained variance relative to a constant-mean baseline. Can be negative when the model is worse than the mean.
-  \item \textbf{Normalised Gini coefficient}: measures the model's ability to rank individuals by predicted cost, independently of the level of predictions. Defined as $\text{Gini}(\hat{Y}, Y) / \text{Gini}(Y, Y)$, where $\text{Gini}(\cdot)$ is twice the area between the Lorenz curve and the diagonal. A Gini of 1 is perfect ranking; 0 is random. This is the standard discrimination metric in actuarial pricing \cite{wuthrich2023}.
+  \item \textbf{RMSE} and \textbf{MAE}, in dollars. Because expected cost is the quantity a premium must cover, RMSE (a loss minimised by the conditional mean) is the more relevant of the two; MAE is minimised by the conditional median, which for skewed costs lies far below the mean.
+  \item \textbf{$R^2$}, the share of variance explained relative to predicting the test mean for everyone.
+  \item \textbf{Normalised Gini coefficient}: the Gini index of actual costs ordered by predicted cost, divided by its maximum (costs ordered by themselves). It measures ranking only, independent of the level of predictions, and is the usual discrimination measure in pricing.
+  \item \textbf{Balance ratio}: mean prediction divided by mean actual cost. A ratio of 1 means the predictions add up to the costs incurred; below 1, a portfolio priced on the model would collect too little.
 \end{itemize}
 
-\subsection{Interpretability}
+\subsection{Interpretation and segmentation}
+GLM coefficients are reported as multiplicative effects $\exp(\beta_j)$. For the boosted model, TreeSHAP values are computed on the test set and features are ranked by mean absolute SHAP value. For the unsupervised analysis, PCA is applied to the 16 standardised continuous and chronic-condition predictors; $k$-means with $k \in \{2,\dots,7\}$ is run on the components that explain 90\% of the variance, and $k$ is chosen by the silhouette coefficient.
 
-SHAP values are computed for the Gradient Boosting model using TreeSHAP \cite{lundberg2020}. The global feature importance is the mean absolute SHAP value across the test set, and a beeswarm plot shows the direction and magnitude of each feature's effect.
-
-\subsection{Unsupervised analysis}
-
-PCA is applied to the standardised feature matrix (excluding the target) to reduce dimensionality. $K$-means clustering is then run on the principal components, with $k$ chosen by the silhouette score over $k \in \{2, \ldots, 8\}$. The clusters are profiled by their mean feature values and mean expenditure.
+\subsection{Leakage experiment}
+All four models are refitted with the same settings after adding five same-year utilisation counts: office-based visits, outpatient visits, emergency-room visits, inpatient discharges and prescriptions. The difference between the two sets of results measures how much this information --- unavailable at pricing time --- inflates apparent performance.
 
 % =================================================================
 % 5. DATA SET
 % =================================================================
-\section{The data set: its source and how it was cleaned}\label{sec:data}
+\section{The data set: its source, and how it was cleaned}\label{sec:data}
 
 \subsection{Source}
+MEPS is a nationally representative survey of the U.S.\ civilian non-institutionalised population run by the Agency for Healthcare Research and Quality (AHRQ). I use the 2022 Full Year Consolidated Data File, HC-243 \cite{ahrq2024}, downloaded in Stata format: 22{,}431 persons and 1{,}420 variables on demographics, health, insurance, utilisation and expenditure. MEPS public use files are U.S.\ government data released for public use; AHRQ asks that it be cited as the source. The file includes survey weights and design variables (\texttt{PERWT22F}, \texttt{VARSTR}, \texttt{VARPSU}); since the question is predictive accuracy rather than population estimates, models are fitted unweighted.
 
-The data come from the \textbf{Medical Expenditure Panel Survey (MEPS)}, a nationally representative survey of the U.S.\ civilian non-institutionalised population conducted by the Agency for Healthcare Research and Quality (AHRQ). I use the 2022 Full Year Consolidated Data File (HC-243), which contains 22,431 observations and 1,420 variables covering demographics, health status, chronic conditions, insurance coverage, and health care utilisation and expenditures.
-
-MEPS is public-domain data, freely downloadable from \url{https://meps.ahrq.gov}. It includes survey design variables (person-level weight \texttt{PERWT22F}, variance stratum \texttt{VARSTR}, and primary sampling unit \texttt{VARPSU}) that allow weighted, design-adjusted inference on the U.S.\ population. In this project, the models are fitted unweighted (the question is about predictive accuracy, not population-level inference), but the survey variables are retained for reference.
-
-\subsection{Cleaning pipeline}
-
-The raw file is loaded from the Stata format (\texttt{.dta}). The cleaning proceeds in four steps.
-
+\subsection{Cleaning}
 \begin{enumerate}
-  \item \textbf{Restrict to adults.} Observations with $\texttt{AGE22X} < 18$ are dropped ($n = 5{,}044$), leaving 17,387 adults.
-  \item \textbf{Recode negatives.} MEPS uses negative values as sentinel codes ($-1$ = inapplicable, $-7$ = refused, etc.). These are recoded to \texttt{NaN}.
-  \item \textbf{Select features.} Thirty-four variables are retained, grouped into five blocks:
-  \begin{itemize}
-    \item \emph{Demographics} (6): age, sex, race/ethnicity, marital status, education, census region.
-    \item \emph{Chronic conditions} (11): binary indicators for diabetes, asthma, hypertension, coronary heart disease, angina, heart attack, other heart disease, stroke, emphysema, high cholesterol, arthritis.
-    \item \emph{Health status} (3): self-reported physical health, mental health, and body mass index (BMI).
-    \item \emph{Insurance} (3): binary indicators for any private insurance, any public insurance, and being uninsured.
-    \item \emph{Target}: total health care expenditure (\texttt{TOTEXP22}, in dollars).
-  \end{itemize}
-  \item \textbf{Handle missing values.} Missing health status is imputed with the mode; missing chronic conditions are set to 0 (absence); missing education is imputed with the median; observations with missing census region are dropped (16 observations, 0.1\%).
+  \item \textbf{Sample.} Persons aged 18 or over with a positive person weight are kept: 17{,}387 adults.
+  \item \textbf{Special codes.} MEPS stores missing and inapplicable answers as negative codes ($-1$ inapplicable, $-7$ refused, $-8$ don't know, $-15$ cannot be computed); all are set to missing.
+  \item \textbf{Variables.} Sex and marital status become 0/1 indicators; the eleven chronic-condition variables (coded 1 = yes, 2 = no) become 0/1 indicators and are summed into a count. Race and ethnicity, region, income category (five levels from poor to high income) and coverage type (any private, public only, uninsured) are kept as categories. Self-rated physical and mental health run from 1 (excellent) to 5 (poor).
+  \item \textbf{Missing values.} Self-rated physical and mental health are missing for 85 and 89 adults and are set to the mode (2, ``very good''). Chronic-condition indicators are missing for 9 to 124 adults depending on the condition and are set to 0 (not diagnosed). Years of education are missing for 139 adults and are set to the median (14). No adult has missing region, so no row is dropped.
 \end{enumerate}
+The cleaned file has 17{,}387 rows and 34 columns (predictors, target, utilisation counts kept for the leakage experiment and description, and survey identifiers) and is saved as \texttt{data/meps\_clean.parquet}.
 
-The cleaned dataset has 17,387 rows and 34 columns and is saved as a Parquet file (0.6\,MB).
+\subsection{Description}
+Mean age is 51.9 and 54.0\% of the sample is female. The most common diagnosed conditions are high blood pressure (37.9\%), arthritis (29.7\%), asthma (14.9\%), diabetes (14.1\%) and cancer (13.0\%); the average adult reports 1.41 of the eleven conditions.
 
-\subsection{Descriptive statistics}
-
-The target variable is heavily right-skewed: 11.5\% of adults have zero expenditure, the median is \$2,636, the mean is \$7,894, and the maximum exceeds \$700,000. Figure~\ref{fig:target} shows the distribution. The most prevalent chronic conditions are high cholesterol (31\%), hypertension (30\%), and arthritis (24\%). Mean expenditure rises steeply with age: from approximately \$3,000 for 18--30-year-olds to over \$15,000 for those aged 65 and above (Figure~\ref{fig:age}).
+Expenditure has the shape that motivates the Tweedie model (Figure~\ref{fig:target}): 13.7\% of adults spend nothing, the median is \$2{,}290, the mean \$8{,}859 and the maximum \$1.34 million. Spending is concentrated: the costliest 10\% of adults account for 60.6\% of the total and the costliest 1\% for 18.8\%. Mean spending rises steadily with age, from \$4{,}262 for adults aged 18--29 to \$14{,}522 for those aged 70 and over (Figure~\ref{fig:age}).
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.85\textwidth]{01_target_distribution.png}
-  \caption{Distribution of total health expenditures (MEPS 2022, adults). The distribution is zero-inflated and right-skewed, motivating the Tweedie GLM.}
+  \includegraphics[width=0.9\textwidth]{01_target_distribution.png}
+  \caption{Distribution of 2022 health expenditure, adults (left: capped at \$100{,}000; right: positive values on a log scale).}
   \label{fig:target}
 \end{figure}
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.85\textwidth]{01_expenditure_by_age.png}
-  \caption{Mean total expenditure by age group.}
+  \includegraphics[width=0.62\textwidth]{01_expenditure_by_age.png}
+  \caption{Mean and median expenditure by age group.}
   \label{fig:age}
 \end{figure}
 
 % =================================================================
 % 6. IMPLEMENTATION
 % =================================================================
-\section{Implementation}\label{sec:implementation}
+\section{The implementation}\label{sec:implementation}
 
-\subsection{Software and environment}
+The project is written in Python with \texttt{pandas}, \texttt{scikit-learn}, \texttt{matplotlib}, \texttt{seaborn}, \texttt{pyarrow} and \texttt{shap}; the package list is in \texttt{requirements.txt}. The work is split into five scripts, one per stage, each loading what the previous stage saved:
 
-All code is written in Python~3 and runs in a single environment with the following packages: \texttt{numpy}, \texttt{pandas}, \texttt{scikit-learn}, \texttt{matplotlib}, \texttt{seaborn}, \texttt{pyarrow}, and \texttt{shap}. The exact versions are listed in \texttt{requirements.txt}.
+\begin{center}
+\small
+\begin{tabular}{ll}
+\toprule
+Script & Stage \\
+\midrule
+\texttt{01\_get\_and\_clean\_data.py} & load HC-243, build and clean the sample, descriptive statistics \\
+\texttt{02\_glm\_baseline.py} & Tweedie GLM \\
+\texttt{03\_ml\_models.py} & random forest, gradient boosting, neural network, SHAP \\
+\texttt{04\_pca\_clustering.py} & PCA and $k$-means \\
+\texttt{05\_leakage\_check.py} & all four models refitted with same-year utilisation \\
+\bottomrule
+\end{tabular}
+\end{center}
 
-\subsection{Repository structure}
-
-The code is organised into four numbered scripts, one per stage, plus a shared module:
-
-\begin{verbatim}
-notebooks/
-  01_get_and_clean_data.py    # Stage 1: load, clean, save
-  02_glm_baseline.py          # Stage 2: Tweedie GLM
-  03_ml_models.py             # Stage 3: RF, GBM, MLP + SHAP
-  04_pca_clustering.py        # Stage 4: PCA + k-means
-src/
-  helpers.py                  # Shared functions and variable lists
-data/
-  h243.dta                    # Raw MEPS data
-  meps_clean.parquet          # Cleaned sample
-  model_metrics.csv           # All model results
-figures/                      # All figures produced by code
-\end{verbatim}
-
-Each script loads the output of the previous stage and runs top to bottom in a fresh interpreter. Shared code (loading functions, variable lists, the Gini coefficient) lives in \texttt{src/helpers.py} and is imported where needed (Requirement~4.9).
-
-\subsection{Reproducibility}
-
-Running the four scripts in order reproduces every figure and table in this paper. The approximate running time is under 5 minutes on a standard workspace. The random seed is not fixed globally, but the train/test split is stratified on the binary expenditure indicator to ensure a consistent proportion of zeros across runs.
+Everything used by more than one stage lives in \texttt{src/helpers.py}: the list of predictors, the train/test split, the preprocessing pipeline, the evaluation metrics (including the Gini coefficient and balance ratio) and readable feature names for the figures. Because the split, preprocessing and metrics are defined once, the four models are compared on exactly the same footing. All random seeds are fixed at 42, so every number and figure in this paper is regenerated identically by running the five scripts in order; the numbers quoted here are read from the CSV files the scripts write to \texttt{data/}. The whole pipeline runs in under a minute on the course workspace.
 
 % =================================================================
 % 7. RESULTS
@@ -205,111 +182,100 @@ Running the four scripts in order reproduces every figure and table in this pape
 
 \subsection{Model comparison}
 
-Table~\ref{tab:results} summarises the out-of-sample performance of the four models.
-
 \begin{table}[H]
 \centering
-\caption{Out-of-sample performance on the MEPS test set ($n = 3{,}478$).}
+\caption{Test-set performance using pre-year information only ($n = 3{,}478$).}
 \label{tab:results}
-\begin{tabular}{lrrrr}
+\begin{tabular}{lrrrrr}
 \toprule
-Model & RMSE (\$) & MAE (\$) & $R^2$ & Gini \\
+Model & RMSE (\$) & MAE (\$) & $R^2$ & Gini & Balance \\
 \midrule
-Tweedie GLM       & 86{,}842 &  9{,}262 & $-16.24$ & 0.78 \\
-Random Forest      & 17{,}038 &  6{,}060 &    0.34  & 0.84 \\
-Gradient Boosting  & 17{,}110 &  6{,}092 &    0.33  & 0.84 \\
-Neural Network     & 18{,}029 &  5{,}517 &    0.26  & 0.83 \\
+Tweedie GLM        & 19{,}986 & 8{,}689 & 0.087    & 0.560 & 1.03 \\
+Random forest      & 20{,}043 & 8{,}866 & 0.082    & 0.542 & 1.03 \\
+Gradient boosting  & 20{,}067 & 8{,}863 & 0.079    & 0.527 & 1.01 \\
+Neural network     & 21{,}044 & 7{,}413 & $-0.012$ & 0.543 & 0.40 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Several findings stand out.
+Table~\ref{tab:results} and Figure~\ref{fig:comparison} give the main result: \textbf{the flexible models do not beat the GLM}. The GLM has the lowest RMSE, the highest $R^2$ and the highest Gini coefficient. The random forest and gradient boosting are close behind on every measure, and all three are almost unbiased in total (balance ratios between 1.01 and 1.03). The hypothesis that machine learning improves pre-year prediction is therefore not supported in this data.
 
-\paragraph{The GLM's calibration problem.}
-The Tweedie GLM has a strongly negative $R^2$ ($-16.24$), meaning that its predictions have higher mean squared error than a constant equal to the sample mean. This is driven by the GLM's tendency to produce extreme predictions for high-risk individuals: the exponential link function amplifies any large linear predictor, and without careful regularisation or capping, a few predictions can be orders of magnitude too high. The RMSE of \$86,842 (versus \$17,000--\$18,000 for the ML models) confirms this. Notably, however, the GLM's normalised Gini coefficient (0.78) is only modestly below the ML models (0.83--0.84), indicating that the GLM \emph{ranks} individuals nearly as well as the ML models --- it just assigns the wrong \emph{levels} to those rankings.
+The neural network illustrates why the choice of metric matters in pricing. It has by far the lowest MAE, yet the worst RMSE and a negative $R^2$. Its balance ratio of 0.40 explains the paradox: trained on $\log(1+Y)$ and transformed back, it predicts something close to a typical (median-like) cost rather than the expected cost. For skewed costs the typical value is much lower than the mean, which MAE rewards; but a premium based on it would cover only 40\% of claims. A model chosen on MAE would have been the worst model to price with.
 
-This distinction matters in actuarial practice. The Gini coefficient measures discrimination --- the ability to tell high-risk from low-risk --- which is the foundation of risk-based pricing. The poor $R^2$ reflects a calibration failure that can be addressed by post-hoc adjustments (e.g., capping predictions or applying a balance property constraint) without changing the model's rank ordering.
-
-\paragraph{ML models improve prediction.}
-The three ML models achieve comparable MAEs (\$5,517--\$6,092), reducing the GLM's \$9,262 by 34--40\%. The neural network has the lowest MAE (\$5,517), likely because the $\log(1+Y)$ transformation reduces the influence of the right tail and the network learns a smooth mapping in that transformed space. The Random Forest and Gradient Boosting models have similar performance, with slightly better $R^2$ values (0.33--0.34 vs.\ 0.26 for the MLP), reflecting lower RMSE.
-
-\paragraph{Gini coefficients are close.}
-The normalised Gini coefficients cluster between 0.78 and 0.84 across all four models. This suggests that the \emph{ranking} of individuals by predicted cost is fairly robust to the modelling approach: even the simple GLM captures most of the discriminatory signal in the data. The ML models' edge is in the magnitude of predictions, not in the ordering.
+All $R^2$ values are low. This is not a modelling failure but a property of the problem: much of a year's medical spending comes from events --- an accident, a new diagnosis, a surgery --- that no pre-year characteristic predicts. The Gini coefficients of 0.53 to 0.56 show that the models nonetheless rank people by risk far better than chance.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.95\textwidth]{03_model_comparison.png}
-  \caption{Comparison of model performance metrics. ML models dominate on MAE and $R^2$; Gini coefficients are closer.}
+  \includegraphics[width=\textwidth]{03_model_comparison.png}
+  \caption{Test-set metrics for the four models. The neural network's low MAE comes with a balance ratio of 0.40: it under-predicts total cost.}
   \label{fig:comparison}
 \end{figure}
 
-\subsection{Feature importance and interpretability}
+\subsection{What leakage would have shown}
 
-\paragraph{GLM coefficients.}
-Figure~\ref{fig:glm_coefs} shows the top GLM coefficients. The largest positive effects are age, the number of chronic conditions, and poor self-reported health. Having private insurance is also associated with higher observed expenditure (likely reflecting access effects rather than causal pricing). These directions are consistent with actuarial intuition.
+\begin{table}[H]
+\centering
+\caption{The same models with same-year utilisation added (leakage experiment).}
+\label{tab:leakage}
+\begin{tabular}{lrrrrr}
+\toprule
+Model & RMSE (\$) & MAE (\$) & $R^2$ & Gini & Balance \\
+\midrule
+Tweedie GLM        & 86{,}842 & 9{,}262 & $-16.240$ & 0.780 & 1.27 \\
+Random forest      & 17{,}038 & 6{,}060 & 0.336     & 0.842 & 1.02 \\
+Gradient boosting  & 17{,}110 & 6{,}092 & 0.331     & 0.839 & 1.01 \\
+Neural network     & 18{,}029 & 5{,}517 & 0.257     & 0.831 & 0.82 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Adding the five utilisation counts transforms the picture (Table~\ref{tab:leakage}, Figure~\ref{fig:leakage}). The Gini coefficients rise from 0.53--0.56 to 0.78--0.84; the tree models' $R^2$ quadruples to 0.34; and the GLM appears to collapse, with an $R^2$ of $-16$. Read naively, this would be a decisive victory for machine learning. It is an artefact. The utilisation counts are part of what the year's expenditure measures, and they are not known when a premium is set. The GLM's collapse has the same source: with a log link, a person with an extreme number of visits or prescriptions receives an exponentially extreme prediction, which a handful of test cases turns into a huge squared error; the tree models, whose predictions are bounded by the averages in their leaves, are immune. The experiment shows that the conclusion of a model comparison can be reversed by a single design choice about what the model is allowed to know.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.85\textwidth]{02_glm_coefficients.png}
-  \caption{Top coefficients of the Tweedie GLM (standardised features).}
-  \label{fig:glm_coefs}
+  \includegraphics[width=0.95\textwidth]{05_leakage_comparison.png}
+  \caption{Gini coefficient and MAE with pre-year predictors only (blue) and with same-year utilisation added (red).}
+  \label{fig:leakage}
 \end{figure}
 
-\paragraph{SHAP values.}
-Figure~\ref{fig:shap} shows the SHAP summary plot for the Gradient Boosting model. The ranking of features is strikingly similar to the GLM's coefficient ranking: age, self-reported physical health, the count of chronic conditions, and specific conditions (arthritis, diabetes, hypertension) dominate. The beeswarm plot additionally reveals non-linearities that the GLM cannot capture: for example, the effect of age is concentrated among older individuals (high SHAP values in the right tail), while for young individuals, age barely matters. This is the interaction effect that the log-linear GLM misses.
+\subsection{Risk factors: GLM coefficients and SHAP values}
+
+The GLM's largest effects (Figure~\ref{fig:glm}) are, in multiplicative terms: being uninsured ($\times 0.36$ relative to private coverage, reflecting lower use of care rather than lower need), worse self-rated physical health ($\times 1.36$ per standard deviation), more chronic conditions ($\times 1.35$ per standard deviation), non-Hispanic white rather than Hispanic ethnicity ($\times 1.36$), and a cancer diagnosis ($\times 1.25$). Diabetes ($\times 1.19$), arthritis ($\times 1.17$) and being female ($\times 1.16$) follow. Age itself carries a small coefficient ($\times 1.08$ per standard deviation) because its effect largely runs through chronic conditions and health status, which are in the model. Individual condition coefficients must be read with the same caution: since the count of conditions is also included, each indicator measures the excess cost of that condition over an average one, which explains the small or negative values for angina and high blood pressure.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.95\textwidth]{03_shap_summary.png}
-  \caption{SHAP summary plot for the Gradient Boosting model. Feature importance and direction of effect are consistent with the GLM coefficients.}
+  \includegraphics[width=0.75\textwidth]{02_glm_coefficients.png}
+  \caption{The ten largest and ten smallest Tweedie GLM coefficients (log scale; continuous variables standardised).}
+  \label{fig:glm}
+\end{figure}
+
+The boosted model's SHAP values (Figure~\ref{fig:shap}) rank the same factors at the top: the number of chronic conditions has by far the largest mean contribution (\$3{,}466 per person), followed by physical health (\$1{,}523), non-Hispanic white ethnicity (\$780), cancer (\$569), education (\$567), age (\$480) and being uninsured (\$351). The beeswarm plot also shows what a single GLM coefficient cannot: adults with few conditions all receive a similar negative contribution, while for adults with many conditions the contribution is large and highly dispersed, reaching over \$20{,}000 --- a non-linear, interaction-rich effect that the log-linear GLM approximates with one slope. That the two models agree on the risk factors, and that capturing such shapes does not improve out-of-sample accuracy, suggests that the GLM's simple structure is not what limits prediction here; the limit is the information in the predictors.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.72\textwidth]{03_shap_summary.png}
+  \caption{SHAP summary for gradient boosting on the test set. Each dot is a person; colour is the feature's value.}
   \label{fig:shap}
 \end{figure}
 
-The agreement between the GLM coefficients and the SHAP values is a key finding. It suggests that the ML model is not discovering fundamentally different risk factors; it is capturing the \emph{same} factors more flexibly. This makes the case for a hybrid approach: use the GLM for regulatory reporting (its coefficients are auditable), and the ML model for internal risk assessment (it predicts more accurately).
+\subsection{Unsupervised structure: PCA and clustering}
 
-\subsection{Actual vs.\ predicted plots}
+The first principal component of the 16 standardised predictors explains 26.2\% of their variance and the second 9.9\%; 12 components are needed for 90\% and 14 for 95\%, so the risk characteristics have no strong low-dimensional structure. The first component loads on age, the number of conditions and the individual cardiovascular and metabolic conditions --- a general morbidity axis --- while the second contrasts poor self-rated physical and mental health with years of education and, to a lesser extent, age and diagnosed heart disease (Figure~\ref{fig:biplot}).
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.95\textwidth]{03_actual_vs_predicted_ml.png}
-  \caption{Actual vs.\ predicted expenditure for the three ML models.}
-  \label{fig:actual_vs_pred}
-\end{figure}
-
-Figure~\ref{fig:actual_vs_pred} shows scatter plots of actual vs.\ predicted expenditures for the three ML models. All models struggle with the right tail (expenditures above \$50,000), which is expected: extreme medical costs are driven by idiosyncratic events (major surgery, rare diseases) that cannot be predicted from the available covariates. The neural network produces the tightest cluster around the diagonal for moderate expenditures, consistent with its lower MAE.
-
-\subsection{Unsupervised analysis: PCA and clustering}
-
-PCA applied to the 27-dimensional standardised feature matrix shows that 16 components explain 90\% of the variance, and 18 components explain 95\% (Figure~\ref{fig:pca_var}). The slow decay reflects the absence of a dominant low-dimensional structure: health expenditure is driven by many weakly correlated factors, not by a few principal axes.
+$K$-means on the 12 components chooses $k = 2$ (silhouette 0.31, against 0.25--0.27 for $k = 3$ to 7). Figure~\ref{fig:profiles} profiles the two groups. Cluster~0 holds 67.4\% of adults: mean age 44, 0.5 chronic conditions on average, mean spending \$5{,}202 (median \$1{,}133). Cluster~1 holds the remaining 32.6\%: mean age 67, 3.3 conditions, worse self-rated health, and mean spending \$16{,}423 (median \$7{,}335), more than three times higher; 98\% of its members have some spending, and they fill five times as many prescriptions. The clusters were formed without looking at spending, yet they separate it sharply, along the same axis --- accumulated chronic illness --- that dominates both supervised models.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.85\textwidth]{04_pca_variance.png}
-  \caption{Cumulative explained variance by number of principal components.}
-  \label{fig:pca_var}
-\end{figure}
-
-$K$-means clustering (with $k$ chosen by maximising the silhouette score over $k \in \{2, \ldots, 8\}$) selects $k = 2$ (silhouette $= 0.32$). The two clusters have distinct profiles:
-
-\begin{itemize}
-  \item \textbf{Cluster~0} (71\% of the sample): younger (mean age $\approx 43$), fewer chronic conditions, lower expenditure (mean \$4,628).
-  \item \textbf{Cluster~1} (29\%): older (mean age $\approx 63$), more chronic conditions, higher expenditure (mean \$19,079).
-\end{itemize}
-
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.85\textwidth]{04_cluster_expenditure.png}
-  \caption{Distribution of expenditures by cluster.}
-  \label{fig:cluster_exp}
-\end{figure}
-
-This two-group structure aligns with the supervised models' feature importance: age and chronic conditions are the main axes of variation in both the SHAP analysis and the clustering. It also mirrors the standard actuarial segmentation between ``healthy lives'' and ``chronic/elderly lives'', suggesting that the data-driven clustering recovers structure that actuaries have long recognized from domain expertise.
-
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.85\textwidth]{04_pca_biplot.png}
-  \caption{PCA biplot (first two components) coloured by cluster.}
+  \includegraphics[width=0.62\textwidth]{04_pca_biplot.png}
+  \caption{First two principal components, coloured by $k$-means cluster, with the seven largest loadings.}
   \label{fig:biplot}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{04_cluster_profiles.png}
+  \caption{Cluster means. Starred columns are realised 2022 outcomes, shown for description; they were not used to form the clusters.}
+  \label{fig:profiles}
 \end{figure}
 
 % =================================================================
@@ -317,27 +283,22 @@ This two-group structure aligns with the supervised models' feature importance: 
 % =================================================================
 \section{Conclusion}\label{sec:conclusion}
 
-This project compared a traditional actuarial Tweedie GLM against three machine learning models for predicting individual health expenditures on MEPS 2022 data. The main findings are:
+Restricted to what an insurer knows before the year starts, a random forest, gradient boosting and a neural network do not predict adult health expenditure in MEPS 2022 better than a Tweedie GLM. The GLM is best on RMSE, $R^2$ and the Gini coefficient; the tree models are close; the neural network wins only on MAE, by predicting 40\% of actual costs. The models agree on what drives cost --- chronic conditions, poor self-rated health, cancer, and insurance status --- and unsupervised clustering recovers the same divide between a healthier majority and an older, multi-morbid third.
 
-\begin{enumerate}
-  \item \textbf{ML models improve prediction accuracy.} All three ML models reduce the GLM's MAE by 34--40\%, from \$9,262 to \$5,517--\$6,092. The improvement is driven by better handling of non-linear effects and interactions.
-  \item \textbf{Ranking ability is more robust than calibration.} The normalised Gini coefficients are close across all models (0.78--0.84), indicating that the GLM's discrimination ability is competitive. Its poor $R^2$ ($-16.24$) reflects a calibration problem --- extreme predictions for a few high-risk individuals --- rather than a failure to rank.
-  \item \textbf{Interpretability is preserved.} SHAP values applied to the Gradient Boosting model identify the same dominant risk factors (age, chronic conditions, self-reported health) as the GLM coefficients. The ML model adds nuance (non-linear effects of age) but does not overturn the actuarial narrative.
-  \item \textbf{Unsupervised methods recover actuarial segmentation.} $K$-means clustering finds two groups (young/healthy and elderly/multi-morbid) whose expenditure gap is consistent with both the supervised models and standard pricing practice.
-\end{enumerate}
+Two lessons reach beyond this data set. First, the comparison between actuarial and machine learning models depends on what the models are allowed to see: adding same-year utilisation, which is unavailable at pricing time, would have produced an apparent landslide for machine learning. Second, the evaluation metric must match the use: for pricing, a model must be right about expected cost, and a metric such as MAE can favour a model that systematically under-prices.
 
 \paragraph{Limitations.}
-The models are fitted on cross-sectional data and cannot capture the dynamics of health expenditure (persistence, regression to the mean). The MEPS target includes all payer sources, not just the insured individual's out-of-pocket cost, which is what an insurer prices. The neural network's hyperparameters were chosen by hand; a systematic search might improve its $R^2$. Survey weights were not used in estimation, which limits the generalisability of the point estimates (though not the methodological comparison).
-
-\paragraph{Practical implications.}
-The results support a \textbf{hybrid pricing approach}. The GLM remains the model of record for regulatory compliance and solvency reporting: its coefficients are transparent, its distributional assumptions are well understood, and its discrimination is competitive. An ML model --- especially gradient boosting, which combines accuracy, speed, and interpretability via SHAP --- serves as an internal ``second opinion'' for risk selection, underwriting triage, and portfolio monitoring. This division of labour is already emerging in European non-life insurance and is well suited to health insurance, where regulatory scrutiny is high and the cost of mis-pricing is borne by individuals.
+The data are a single cross-section, so prior-year costs --- the strongest predictor available to an insurer renewing a policy --- cannot be used; a two-year MEPS panel would allow it and might change the ranking of methods. The target is spending by all payers, not the claims of one insurer. Hyperparameters were set by hand rather than by cross-validation, and the GLM's power parameter was fixed at 1.5 rather than estimated. Results come from one train/test split, so small differences such as those between the GLM and the tree models (RMSE within 0.5\%) should not be over-interpreted. Survey weights were not used, so the figures describe the sample rather than the U.S.\ adult population.
 
 % =================================================================
 % REFERENCES
 % =================================================================
-\bibliographystyle{siamplain}
-
 \begin{thebibliography}{10}
+
+\bibitem{ahrq2024}
+{Agency for Healthcare Research and Quality},
+\newblock {MEPS HC-243: 2022 Full Year Consolidated Data File},
+\newblock Rockville, MD, August 2024, \url{https://meps.ahrq.gov/data_stats/download_data/pufs/h243/h243doc.pdf}.
 
 \bibitem{bertsimas2008}
 D.~Bertsimas, M.~V. Bjarnad\'{o}ttir, M.~A. Kane, J.~C. Kryder, R.~Pandey, S.~Vempala, and G.~Wang,
@@ -354,25 +315,30 @@ I.~Duncan, M.~Loginov, and M.~Ludkovski,
 \newblock Testing alternative regression frameworks for predictive modeling of health care costs,
 \newblock \emph{North American Actuarial Journal}, 20 (2016), pp.~65--87.
 
-\bibitem{european2021}
-{European Insurance and Occupational Pensions Authority (EIOPA)},
-\newblock Artificial intelligence governance principles: towards ethical and trustworthy artificial intelligence in the European insurance sector,
-\newblock Report, EIOPA, 2021.
+\bibitem{eiopa2021}
+{European Insurance and Occupational Pensions Authority},
+\newblock \emph{Artificial Intelligence Governance Principles: Towards Ethical and Trustworthy Artificial Intelligence in the European Insurance Sector},
+\newblock EIOPA, Frankfurt, 2021.
 
 \bibitem{james2023}
 G.~James, D.~Witten, T.~Hastie, R.~Tibshirani, and J.~Taylor,
-\newblock \emph{An Introduction to Statistical Learning: with Applications in Python},
+\newblock \emph{An Introduction to Statistical Learning, with Applications in Python},
 \newblock Springer, 2023.
 
 \bibitem{jorgensen1997}
 B.~J\o rgensen,
 \newblock \emph{The Theory of Dispersion Models},
-\newblock Chapman \& Hall, 1997.
+\newblock Chapman \& Hall, London, 1997.
+
+\bibitem{kaufman2012}
+S.~Kaufman, S.~Rosset, C.~Perlich, and O.~Stitelman,
+\newblock Leakage in data mining: formulation, detection, and avoidance,
+\newblock \emph{ACM Transactions on Knowledge Discovery from Data}, 6 (2012), article 15.
 
 \bibitem{lundberg2017}
 S.~M. Lundberg and S.-I. Lee,
 \newblock A unified approach to interpreting model predictions,
-\newblock in \emph{Advances in Neural Information Processing Systems}, vol.~30, 2017.
+\newblock in \emph{Advances in Neural Information Processing Systems 30}, 2017, pp.~4765--4774.
 
 \bibitem{lundberg2020}
 S.~M. Lundberg, G.~Erion, H.~Chen, A.~DeGrave, J.~M. Prutkin, B.~Nair, R.~Katz, J.~Himmelfarb, N.~Bansal, and S.-I. Lee,
@@ -381,8 +347,8 @@ S.~M. Lundberg, G.~Erion, H.~Chen, A.~DeGrave, J.~M. Prutkin, B.~Nair, R.~Katz, 
 
 \bibitem{noll2020}
 A.~Noll, R.~Salzmann, and M.~V. W\"{u}thrich,
-\newblock Case study: French motor third-party liability claims,
-\newblock \emph{SSRN Electronic Journal}, 2020.
+\newblock Case study: {F}rench motor third-party liability claims,
+\newblock SSRN Working Paper 3164764, 2018 (revised 2020).
 
 \bibitem{rousseeuw1987}
 P.~J. Rousseeuw,
@@ -390,28 +356,31 @@ P.~J. Rousseeuw,
 \newblock \emph{Journal of Computational and Applied Mathematics}, 20 (1987), pp.~53--65.
 
 \bibitem{wuthrich2023}
-M.~V. W\"{u}thrich and C.~Buser,
-\newblock \emph{Data Analytics for Non-Life Insurance Pricing},
-\newblock Springer, 2023.
+M.~V. W\"{u}thrich and M.~Merz,
+\newblock \emph{Statistical Foundations of Actuarial Learning and its Applications},
+\newblock Springer Actuarial, Springer, Cham, 2023.
 
 \end{thebibliography}
 
 % =================================================================
-% 9. APPENDIX: TOOLS DECLARATION
+% 9. APPENDIX: DECLARATION OF TOOLS USED
 % =================================================================
 \appendix
 \section{Declaration of tools used}\label{sec:tools}
 
-The following tools were used in the preparation of this project, in compliance with Requirement~5.2.
+In accordance with Sections 5 and 6 of the project requirements:
 
 \begin{itemize}
-  \item \textbf{Claude} (Anthropic, claude.ai) --- a generative AI assistant. Used for:
+  \item \textbf{Claude} (Anthropic), a generative AI assistant, was used to:
   \begin{itemize}
-    \item Writing and debugging all Python code (data cleaning, model fitting, figure generation, the \texttt{helpers.py} module).
-    \item Drafting and revising the text of this paper.
-    \item Structuring the repository and the \LaTeX{} document.
+    \item write and debug the Python code in all five stage scripts and in \texttt{src/helpers.py}, from my specification of the question, data, models and metrics;
+    \item draft and revise the text of this paper and the repository README;
+    \item check the paper's numbers against the outputs of the code, which led to the redesign that excludes same-year utilisation (Section~\ref{sec:methodology}).
   \end{itemize}
-  The student reviewed, tested, and takes responsibility for all code and text. All code was generated by Claude on the student's instructions and is attributed here as required by Requirement~6.6.
+  All code in the repository was produced with this tool; I reviewed and ran it, and I am responsible for it.
+  \item \textbf{Overleaf}, with the SIAM article template, was used to typeset the paper.
+  \item Published libraries used as intended (\texttt{pandas}, \texttt{numpy}, \texttt{scikit-learn}, \texttt{matplotlib}, \texttt{seaborn}, \texttt{pyarrow}, \texttt{shap}) are listed in \texttt{requirements.txt}.
+  \item No code was taken from other repositories, articles, course material or other students.
 \end{itemize}
 
 \end{document}

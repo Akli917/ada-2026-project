@@ -101,6 +101,48 @@ UTIL_VARS = {
 TARGET = "TOTEXP22"
 SURVEY_VARS = ["PERWT22F", "VARSTR", "VARPSU"]
 
+# ---------------------------------------------------------------------------
+# Model features — only what an insurer knows BEFORE the year starts.
+# Same-year utilisation (visits, stays, prescriptions) is kept in the clean
+# data for description only: using it to predict same-year spending would be
+# target leakage.
+# ---------------------------------------------------------------------------
+CONT_FEATURES = ["age", "educ_years", "n_chronic", "RTHLTH53", "MNHLTH53"]
+CAT_FEATURES = ["female", "married", "race", "region", "poverty_cat", "INSCOV22"]
+MODEL_FEATURES = CONT_FEATURES + CAT_FEATURES + CHRONIC_VARS
+UTIL_COLS = list(UTIL_VARS.values())
+
+
+def make_train_test(df: pd.DataFrame, extra_cont: list[str] | None = None,
+                    test_size: float = 0.2, seed: int = 42):
+    """Common 80/20 split, stratified on positive expenditure.
+
+    extra_cont: additional continuous columns (used only by the leakage check).
+    """
+    from sklearn.model_selection import train_test_split
+
+    X = df[MODEL_FEATURES + (extra_cont or [])].copy()
+    for c in CAT_FEATURES:
+        X[c] = X[c].astype(str)
+    y = df["totexp"].values
+    return train_test_split(
+        X, y, test_size=test_size, random_state=seed,
+        stratify=df["has_expense"].values,
+    )
+
+
+def make_preprocessor(extra_cont: list[str] | None = None):
+    """Scale continuous features, one-hot encode categoricals, pass chronic dummies."""
+    from sklearn.compose import ColumnTransformer
+    from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+    return ColumnTransformer(transformers=[
+        ("num", StandardScaler(), CONT_FEATURES + (extra_cont or [])),
+        ("cat", OneHotEncoder(drop="first", sparse_output=False,
+                              handle_unknown="infrequent_if_exist"), CAT_FEATURES),
+        ("chronic", "passthrough", CHRONIC_VARS),
+    ])
+
 
 def build_analytic_sample(df: pd.DataFrame) -> pd.DataFrame:
     """
@@ -161,3 +203,50 @@ def gini_coefficient(y_true, y_pred):
 
 def normalised_gini(y_true, y_pred):
     return gini_coefficient(y_true, y_pred) / gini_coefficient(y_true, y_true)
+
+
+def regression_metrics(y_true, y_pred) -> dict:
+    """RMSE, MAE, R2, normalised Gini and the balance ratio (mean prediction / mean outcome).
+
+    A balance ratio below 1 means the model under-predicts total cost: priced on it,
+    the portfolio would collect too little premium.
+    """
+    from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+
+    y_true = np.asarray(y_true, dtype=float)
+    y_pred = np.asarray(y_pred, dtype=float)
+    return {
+        "rmse": float(np.sqrt(mean_squared_error(y_true, y_pred))),
+        "mae": float(mean_absolute_error(y_true, y_pred)),
+        "r2": float(r2_score(y_true, y_pred)),
+        "gini": float(normalised_gini(y_true, y_pred)),
+        "balance": float(y_pred.mean() / y_true.mean()),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Readable feature names for figures (codes from the HC-243 value labels)
+# ---------------------------------------------------------------------------
+_BASE_NAMES = {
+    "age": "Age", "educ_years": "Years of education", "n_chronic": "Number of chronic conditions",
+    "RTHLTH53": "Physical health (1=excellent, 5=poor)", "MNHLTH53": "Mental health (1=excellent, 5=poor)",
+    "DIABDX_M18": "Diabetes", "HIBPDX": "High blood pressure", "CHDDX": "Coronary heart disease",
+    "ANGIDX": "Angina", "MIDX": "Heart attack", "OHRTDX": "Other heart disease", "STRKDX": "Stroke",
+    "EMPHDX": "Emphysema", "ASTHDX": "Asthma", "CANCERDX": "Cancer", "ARTHDX": "Arthritis",
+    "female_1": "Female", "married_1": "Married",
+    "race_2.0": "Race: non-Hispanic white", "race_3.0": "Race: non-Hispanic Black",
+    "race_4.0": "Race: non-Hispanic Asian", "race_5.0": "Race: non-Hispanic other/multiple",
+    "region_2.0": "Region: Midwest", "region_3.0": "Region: South", "region_4.0": "Region: West",
+    "poverty_cat_2.0": "Income: near poor", "poverty_cat_3.0": "Income: low",
+    "poverty_cat_4.0": "Income: middle", "poverty_cat_5.0": "Income: high",
+    "INSCOV22_2.0": "Insurance: public only", "INSCOV22_3.0": "Insurance: uninsured",
+    "n_office_visits": "Office visits", "n_outpatient": "Outpatient visits", "n_er_visits": "ER visits",
+    "n_inpatient": "Inpatient stays", "n_prescriptions": "Prescriptions",
+}
+
+
+def pretty_name(feature: str) -> str:
+    """'cat__race_2.0' -> 'Race: non-Hispanic white'. Reference categories: male, not married,
+    Hispanic, Northeast, poor/negative income, any private insurance."""
+    base = feature.split("__", 1)[-1]
+    return _BASE_NAMES.get(base, base)

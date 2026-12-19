@@ -27,16 +27,13 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from helpers import CHRONIC_VARS
+from helpers import CHRONIC_VARS, CONT_FEATURES
 
 df = pd.read_parquet(ROOT / "data" / "meps_clean.parquet")
 print(f"Loaded {len(df):,} rows")
 
-pca_features = [
-    "age", "educ_years", "n_chronic", "RTHLTH53", "MNHLTH53",
-    "n_office_visits", "n_outpatient", "n_er_visits",
-    "n_inpatient", "n_prescriptions",
-] + CHRONIC_VARS
+# Ex-ante features only (same as the supervised models)
+pca_features = CONT_FEATURES + CHRONIC_VARS
 
 X_pca = df[pca_features].fillna(0).values
 scaler = StandardScaler()
@@ -70,17 +67,27 @@ for k in range(2, 8):
     print(f"    k={k}: silhouette={sil:.4f}")
 
 best_k = max(sil_scores, key=sil_scores.get)
+pd.Series(sil_scores, name="silhouette").to_csv(ROOT / "data" / "silhouette_scores.csv")
+pd.DataFrame({"n_components_90": [n_90], "n_components_95": [n_95],
+              "pc1_var": [pca_full.explained_variance_ratio_[0]],
+              "pc2_var": [pca_full.explained_variance_ratio_[1]]}).to_csv(ROOT / "data" / "pca_summary.csv", index=False)
 print(f"\n  Best k = {best_k} (silhouette = {sil_scores[best_k]:.4f})")
 
 km_final = KMeans(n_clusters=best_k, n_init=20, random_state=42)
 df["cluster"] = km_final.fit_predict(X_reduced).astype(int)
 
-profile_cols = ["age", "female", "n_chronic", "totexp", "n_office_visits", "n_inpatient", "n_prescriptions", "RTHLTH53", "has_expense"]
+profile_cols = ["age", "female", "n_chronic", "RTHLTH53", "MNHLTH53", "totexp", "has_expense",
+                "n_office_visits", "n_inpatient", "n_prescriptions"]
 for c in range(best_k):
     sub = df[df["cluster"] == c]
     print(f"\n  Cluster {c} (n={len(sub):,}, {len(sub)/len(df):.1%}):")
     for col in profile_cols:
         print(f"    {col:20s}: {sub[col].mean():.2f}")
+prof = df.groupby("cluster")[profile_cols].mean().astype(float)
+prof["n"] = df.groupby("cluster").size()
+prof["share"] = prof["n"] / len(df)
+prof["median_totexp"] = df.groupby("cluster")["totexp"].median()
+prof.to_csv(ROOT / "data" / "cluster_profiles.csv")
 
 # --- Figures ---
 FIG = ROOT / "figures"
@@ -112,13 +119,16 @@ for c in range(best_k):
     ax.scatter([], [], c=[colors_arr[c]], label=f"Cluster {c}", s=30)
 ax.legend(title="Cluster", loc="upper right")
 
-scale = 5
+scale = 7
+lengths = np.sqrt(loadings[:, 0]**2 + loadings[:, 1]**2)
+top_idx = set(np.argsort(lengths)[-7:])
 name_map = {"DIABDX_M18": "Diabetes", "HIBPDX": "HBP", "CANCERDX": "Cancer", "ARTHDX": "Arthritis",
-            "n_office_visits": "Office visits", "n_inpatient": "Inpatient", "n_prescriptions": "Rx",
-            "n_er_visits": "ER", "n_outpatient": "Outpatient", "RTHLTH53": "Health status",
-            "MNHLTH53": "Mental health", "n_chronic": "# Chronic", "educ_years": "Education"}
+            "RTHLTH53": "Health status",
+            "MNHLTH53": "Mental health", "n_chronic": "# Chronic", "educ_years": "Education", "age": "Age",
+            "CHDDX": "CHD", "ANGIDX": "Angina", "MIDX": "Heart attack", "OHRTDX": "Other heart",
+            "STRKDX": "Stroke", "EMPHDX": "Emphysema", "ASTHDX": "Asthma"}
 for i, fname in enumerate(pca_features):
-    if np.sqrt(loadings[i, 0]**2 + loadings[i, 1]**2) > 0.2:
+    if i in top_idx:
         label = name_map.get(fname, fname)
         ax.annotate(label, xy=(loadings[i, 0] * scale, loadings[i, 1] * scale), fontsize=8, color="black", ha="center",
                     arrowprops=dict(arrowstyle="->", color="red", lw=1.2),
@@ -149,14 +159,20 @@ plt.close()
 print("Saved 04_cluster_expenditure.png")
 
 # Cluster profiles heatmap
+PROFILE_LABELS = {"age": "Age", "female": "Female", "n_chronic": "# chronic", "RTHLTH53": "Phys. health\n(1=exc., 5=poor)",
+                  "MNHLTH53": "Mental health\n(1=exc., 5=poor)", "totexp": "Spending ($)", "has_expense": "Any spending",
+                  "n_office_visits": "Office visits*", "n_inpatient": "Inpatient stays*", "n_prescriptions": "Prescriptions*"}
 profile_data = df.groupby("cluster")[profile_cols].mean().astype(float)
-profile_norm = (profile_data - profile_data.mean()) / profile_data.std().replace(0, 1)
-fig, ax = plt.subplots(figsize=(12, 5))
-sns.heatmap(profile_norm, annot=True, fmt=".2f", cmap="RdYlBu_r",
-            xticklabels=[c.replace("_", " ").title() for c in profile_cols],
+overall_mean = df[profile_cols].astype(float).mean()
+overall_std = df[profile_cols].astype(float).std().replace(0, 1)
+profile_norm = (profile_data - overall_mean) / overall_std
+fig, ax = plt.subplots(figsize=(13, 3.5))
+sns.heatmap(profile_norm, annot=profile_data.round(2), fmt="", cmap="RdYlBu_r",
+            xticklabels=[PROFILE_LABELS[c] for c in profile_cols],
             yticklabels=[f"Cluster {c}" for c in range(best_k)],
-            ax=ax, center=0, linewidths=0.5)
-ax.set_title("Cluster Profiles (z-scored means)")
+            ax=ax, center=0, linewidths=0.5, cbar_kws={"label": "SD from sample mean"})
+ax.set_title("Cluster profiles: cell = cluster mean, colour = distance from sample mean (SD)\n"
+             "* realised outcomes, shown for description only (not used for clustering)")
 plt.tight_layout()
 plt.savefig(FIG / "04_cluster_profiles.png", dpi=150, bbox_inches="tight")
 plt.close()

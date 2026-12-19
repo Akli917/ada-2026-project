@@ -17,53 +17,20 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import TweedieRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from helpers import normalised_gini
+from helpers import regression_metrics, make_train_test, make_preprocessor, pretty_name
 
 df = pd.read_parquet(ROOT / "data" / "meps_clean.parquet")
 print(f"Loaded {len(df):,} rows")
 
-cont_features = [
-    "age", "educ_years", "n_chronic",
-    "RTHLTH53", "MNHLTH53",
-    "n_office_visits", "n_outpatient", "n_er_visits",
-    "n_inpatient", "n_prescriptions",
-]
-cat_features = ["female", "married", "race", "region", "poverty_cat", "INSCOV22"]
-chronic_cols = [
-    "DIABDX_M18", "HIBPDX", "CHDDX", "ANGIDX", "MIDX",
-    "OHRTDX", "STRKDX", "EMPHDX", "ASTHDX", "CANCERDX", "ARTHDX",
-]
-
-all_features = cont_features + cat_features + chronic_cols
-target = "totexp"
-
-X = df[all_features].copy()
-y = df[target].values
-for c in cat_features:
-    X[c] = X[c].astype(str)
-
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42,
-    stratify=df["has_expense"].values,
-)
+X_train, X_test, y_train, y_test = make_train_test(df)
 print(f"Train: {len(X_train):,} | Test: {len(X_test):,}")
 
-preprocessor = ColumnTransformer(
-    transformers=[
-        ("num", StandardScaler(), cont_features),
-        ("cat", OneHotEncoder(drop="first", sparse_output=False, handle_unknown="infrequent_if_exist"), cat_features),
-        ("chronic", "passthrough", chronic_cols),
-    ]
-)
+preprocessor = make_preprocessor()
 
 tweedie_pipe = Pipeline([
     ("prep", preprocessor),
@@ -77,16 +44,14 @@ y_pred_train = np.clip(tweedie_pipe.predict(X_train), 0, None)
 y_pred_test = np.clip(tweedie_pipe.predict(X_test), 0, None)
 
 def print_metrics(y_true, y_pred, label):
-    rmse = np.sqrt(mean_squared_error(y_true, y_pred))
-    mae = mean_absolute_error(y_true, y_pred)
-    r2 = r2_score(y_true, y_pred)
-    gini = normalised_gini(y_true, y_pred)
+    m = regression_metrics(y_true, y_pred)
     print(f"\n  {label}")
-    print(f"    RMSE  = ${rmse:,.0f}")
-    print(f"    MAE   = ${mae:,.0f}")
-    print(f"    R²    = {r2:.4f}")
-    print(f"    Gini  = {gini:.4f}")
-    return {"rmse": rmse, "mae": mae, "r2": r2, "gini": gini}
+    print(f"    RMSE    = ${m['rmse']:,.0f}")
+    print(f"    MAE     = ${m['mae']:,.0f}")
+    print(f"    R²      = {m['r2']:.4f}")
+    print(f"    Gini    = {m['gini']:.4f}")
+    print(f"    Balance = {m['balance']:.3f}")
+    return m
 
 print("\n" + "=" * 60)
 print("  TWEEDIE GLM — RESULTS")
@@ -94,13 +59,7 @@ print("=" * 60)
 train_metrics = print_metrics(y_train, y_pred_train, "TRAIN")
 test_metrics = print_metrics(y_test, y_pred_test, "TEST")
 
-metrics_df = pd.DataFrame({
-    "model": ["Tweedie GLM"],
-    "rmse": [test_metrics["rmse"]],
-    "mae": [test_metrics["mae"]],
-    "r2": [test_metrics["r2"]],
-    "gini": [test_metrics["gini"]],
-})
+metrics_df = pd.DataFrame([{"model": "Tweedie GLM", **test_metrics}])
 metrics_df.to_csv(ROOT / "data" / "model_metrics.csv", index=False)
 
 model = tweedie_pipe.named_steps["model"]
@@ -115,12 +74,15 @@ print(f"\n  Top 10 negative coefficients:")
 for name, val in coefs.head(10).items():
     print(f"    {name:35s}: {val:+.4f} (×{np.exp(val):.2f})")
 
+coefs.rename("coef").to_csv(ROOT / "data" / "glm_coefficients.csv")
+
 # Figures
 FIG = ROOT / "figures"
 sns.set_style("whitegrid")
 
 fig, ax = plt.subplots(figsize=(10, 8))
 top = pd.concat([coefs.head(10), coefs.tail(10)])
+top.index = [pretty_name(n) for n in top.index]
 colors = ["#E91E63" if v < 0 else "#2196F3" for v in top.values]
 top.plot.barh(ax=ax, color=colors)
 ax.set_xlabel("Coefficient (log link)")

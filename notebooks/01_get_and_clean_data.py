@@ -27,6 +27,9 @@ print("Loading MEPS HC-243 ...")
 raw = load_meps(ROOT / "data" / "h243.dta")
 print(f"  Raw shape: {raw.shape[0]:,} × {raw.shape[1]:,}")
 
+n_raw = len(raw)
+n_adults_raw = int(((raw["AGE22X"] >= 18) & (raw["PERWT22F"] > 0)).sum())
+
 # 2. Build analytic sample
 print("\nBuilding analytic sample (adults 18+, positive weight) ...")
 df = build_analytic_sample(raw)
@@ -75,6 +78,27 @@ if "married" in df.columns and df["married"].isna().any():
 
 print(f"\n  Final: {df.shape[0]:,} × {df.shape[1]:,}, NaN remaining: {df.isna().sum().sum()}")
 
+# Descriptive statistics quoted in the paper
+y = df["totexp"]
+age_bins = [18, 30, 40, 50, 60, 70, 86]
+age_labels = ["18-29", "30-39", "40-49", "50-59", "60-69", "70-85"]
+age_mean = df.groupby(pd.cut(df["age"], bins=age_bins, labels=age_labels, right=False),
+                      observed=True)["totexp"].mean()
+stats = {
+    "n_raw": n_raw, "n_adults_positive_weight": n_adults_raw, "n_final": len(df),
+    "share_zero": (y == 0).mean(), "mean": y.mean(), "median": y.median(),
+    "p90": y.quantile(0.90), "p99": y.quantile(0.99), "max": y.max(),
+    "top1pct_share_of_spending": y[y >= y.quantile(0.99)].sum() / y.sum(),
+    "top10pct_share_of_spending": y[y >= y.quantile(0.90)].sum() / y.sum(),
+    "mean_age": df["age"].mean(), "share_female": df["female"].mean(),
+    "mean_n_chronic": df["n_chronic"].mean(),
+}
+stats.update({f"prev_{c}": (df[c] == 1).mean() for c in CHRONIC_VARS})
+stats.update({f"mean_totexp_age_{k}": v for k, v in age_mean.items()})
+pd.Series(stats, name="value").to_csv(ROOT / "data" / "descriptive_stats.csv")
+print("\nDescriptive statistics:")
+print(pd.Series(stats).to_string())
+
 # 4. Save
 out_path = ROOT / "data" / "meps_clean.parquet"
 df.to_parquet(out_path, index=False)
@@ -103,9 +127,9 @@ plt.tight_layout()
 plt.savefig(FIG / "01_target_distribution.png", dpi=150, bbox_inches="tight")
 plt.close()
 
-age_bins = [18, 30, 40, 50, 60, 70, 85]
+age_bins = [18, 30, 40, 50, 60, 70, 86]
 age_labels = ["18-29", "30-39", "40-49", "50-59", "60-69", "70-85"]
-df["age_group"] = pd.cut(df["age"], bins=age_bins, labels=age_labels, right=True)
+df["age_group"] = pd.cut(df["age"], bins=age_bins, labels=age_labels, right=False)
 fig, ax = plt.subplots(figsize=(8, 5))
 agg = df.groupby("age_group", observed=True)["totexp"].agg(["mean", "median"]).reset_index()
 x = range(len(agg))
